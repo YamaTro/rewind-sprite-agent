@@ -3,6 +3,7 @@ import difflib
 import fcntl
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,8 @@ APP = Path(__file__).resolve().parent
 SEED = APP / "demo_repo"
 MAX_ATTEMPTS = 3
 MAX_CALLS = 3
+DAY_SECONDS = 86400
+DEFAULT_ROUTER_PATH = "/v1/chat/completions"
 BASES = ("http://sprite.internal/v1/gateway", "https://api.sprites.dev/v1/gateway")
 MOCK_ISSUE = "/repos/rewind/demo/issues/7"
 PREFIX = "Rewind failure "
@@ -90,11 +93,14 @@ def http_json(url, payload=None):
 
 
 class Gateway:
-    def __init__(self, transport, issue, github, router=None, model=None):
+    def __init__(self, transport, issue, github, router=None, model=None, router_path=DEFAULT_ROUTER_PATH):
+        if not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)+", router_path):
+            raise ValueError("Invalid OpenRouter path")
         self.transport = transport
         self.issue = issue
         self.github = github + issue
         self.router = router
+        self.router_path = router_path
         self.model = model or "openai/gpt-4o-mini"
 
     @staticmethod
@@ -151,7 +157,8 @@ class Gateway:
         github_url = find("github", github)
         if not github_url:
             raise ValueError("GitHub connector required")
-        return cls(transport, issue, github_url, find("openrouter", router), env.get("REWIND_MODEL"))
+        return cls(transport, issue, github_url, find("openrouter", router), env.get("REWIND_MODEL"),
+                   env.get("REWIND_OPENROUTER_PATH", DEFAULT_ROUTER_PATH))
 
     def read_issue(self):
         if self.transport(self.github)["number"] != int(self.issue.split("/")[-1]):
@@ -186,7 +193,7 @@ class Gateway:
         prompt = ("Choose exactly one strategy for converting ISO deadlines to UTC. "
                   "Reply fixed for adding 9 hours, offset for astimezone, "
                   "or subtract for subtracting utcoffset. " + lesson)
-        result = self.transport(self.router + "/v1/chat/completions", {
+        result = self.transport(self.router + self.router_path, {
             "model": self.model, "max_tokens": 64,
             "messages": [{"role": "user", "content": prompt}]})
         return result["choices"][0]["message"]["content"].strip().lower()
@@ -198,8 +205,24 @@ class LocalSnapshots:
 
     def __init__(self, root):
         self.workspace = root / "workspace"
+        self.staging = root / "restored"
+        self.old = root / "failed"
         self.snapshots = root / "snapshots"
         self.snapshots.mkdir(exist_ok=True)
+
+    def recover(self):
+        # The old workspace moves only after the staged copy is complete.
+        for path in (self.workspace, self.staging, self.old):
+            if path.is_symlink() or (path.exists() and not path.is_dir()):
+                raise ValueError("Invalid workspace directory")
+        if not self.workspace.exists():
+            for sibling in (self.staging, self.old):
+                if sibling.exists():
+                    sibling.rename(self.workspace)
+                    break
+        for sibling in (self.staging, self.old):
+            if sibling.exists():
+                shutil.rmtree(sibling)
 
     def create(self, marker):
         checkpoint = "local-" + marker
@@ -213,12 +236,15 @@ class LocalSnapshots:
         saved = load(snapshot / "state.json", {})
         if saved.get("phase") != "PLANNED" or saved.get("marker") != marker:
             raise ValueError("Invalid snapshot")
-        staging = self.workspace.with_name("restored")
-        shutil.copytree(snapshot, staging)
-        old = self.workspace.with_name("failed")
-        self.workspace.rename(old)
-        staging.rename(self.workspace)
-        shutil.rmtree(old)
+        self.recover()
+        shutil.copytree(snapshot, self.staging)
+        self.workspace.rename(self.old)
+        try:
+            self.staging.rename(self.workspace)
+        except OSError:
+            self.old.rename(self.workspace)
+            raise
+        shutil.rmtree(self.old)
         return True
 
 
@@ -285,17 +311,30 @@ def validate_journal(entry, current, marker):
 
 
 class Agent:
-    def __init__(self, root, gateway, snapshots, cooldown=120):
+    def __init__(self, root, gateway, snapshots, cooldown=120, runs_per_day=12, public_model=False):
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self.gateway = gateway
         self.snapshots = snapshots
-        self.cooldown = cooldown
+        self.cooldown = max(900, cooldown) if self.mode == "LIVE" else cooldown
+        self.runs_per_day = runs_per_day
+        self.public_model = public_model
         self.workspace = root / "workspace"
-        self.workspace.mkdir(exist_ok=True)
+        self.lock = (root / "run.lock").open("a")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # Another worker owns the workspace, including any restore in progress.
+            pass
+        else:
+            try:
+                if isinstance(snapshots, LocalSnapshots):
+                    snapshots.recover()
+                self.workspace.mkdir(exist_ok=True)
+            finally:
+                fcntl.flock(self.lock, fcntl.LOCK_UN)
         self.repo = self.workspace / "repo"
         self.path = self.workspace / "state.json"
-        self.lock = (root / "run.lock").open("a")
         self.guard = threading.Lock()
         self.busy = False
         self.state = load(self.path, {"phase": "IDLE", "attempts": [], "calls": 0, "until": 0})
@@ -311,15 +350,25 @@ class Agent:
     def mode(self):
         return "MOCK" if isinstance(self.gateway.transport, MockGateway) else "LIVE"
 
+    def budget(self, now):
+        day = int(now // DAY_SECONDS)
+        runs = self.state.get("runs_today", 0) if self.state.get("run_day") == day else 0
+        until = self.state["until"]
+        if runs >= self.runs_per_day:
+            until = max(until, (day + 1) * DAY_SECONDS)
+        return day, runs, until
+
     def status(self):
         state = self.state
+        now = time.time()
+        _, _, until = self.budget(now)
         names = re.compile(r"token|secret|password|credential|api_?key|private_?key", re.I)
         return {
             "phase": state["phase"], "attempts": state["attempts"] or state.get("replay", []),
             "calls": state["calls"],
-            "busy": self.busy, "cooldown": max(0, int(state["until"] - time.time() + 0.999)),
+            "busy": self.busy, "cooldown": max(0, math.ceil(until - now)),
             "gateway": self.mode, "checkpoints": self.snapshots.label,
-            "model": "OpenRouter" if self.gateway.router else "Built-in",
+            "model": "OpenRouter" if self.public_model and self.gateway.router else "Built-in",
             "key_matches": sum(bool(names.search(name)) for name in os.environ),
             "issue": self.gateway.issue.rsplit("/", 1)[-1],
         }
@@ -337,14 +386,17 @@ class Agent:
             if resume and (phase in ("DONE", "ERROR") or "run" not in self.state):
                 self.release()
                 return 200
-            if not resume and (phase not in ("IDLE", "DONE", "ERROR") or time.time() < self.state["until"]):
-                self.release()
-                return 429
-            self.busy = True
             if not resume:
-                self.transition("IDLE", run=uuid4().hex, calls=0, until=time.time() + self.cooldown,
+                now = time.time()
+                day, runs, until = self.budget(now)
+                if phase not in ("IDLE", "DONE", "ERROR") or now < until:
+                    self.release()
+                    return 429
+                self.transition("IDLE", run=uuid4().hex, calls=0, until=now + self.cooldown,
+                                run_day=day, runs_today=runs + 1,
                                 mode=self.mode, adapter=self.snapshots.label,
                                 replay=self.state["attempts"], attempts=[])
+            self.busy = True
             threading.Thread(target=self.work, daemon=True).start()
             return 202
 
@@ -374,7 +426,8 @@ class Agent:
         else:
             choice = "subtract"
         source = "Built-in"
-        if self.gateway.router and state["calls"] < MAX_CALLS and state["calls"] == len(attempts):
+        if (self.public_model and self.gateway.router and state["calls"] < MAX_CALLS
+                and state["calls"] == len(attempts)):
             self.transition(state["phase"], calls=state["calls"] + 1)
             suggestion = self.gateway.suggest(lesson)
             if suggestion == choice:
@@ -433,10 +486,16 @@ class Agent:
                     self.transition("DONE")
                     return
                 current["lesson"] = LESSON
-                self.gateway.publish({**current, "run": state["run"], "marker": state["marker"]})
+                entry = self.gateway.recall(state["run"], current["attempt"])
+                if entry is None:
+                    self.gateway.publish({**current, "run": state["run"], "marker": state["marker"]})
+                else:
+                    validate_journal(entry, current, state["marker"])
                 self.transition("JOURNALED")
-            elif phase == "JOURNALED":
-                self.transition("RESTORING")
+            elif phase == "JOURNALED" or (phase == "RESTORING" and isinstance(self.snapshots, LocalSnapshots)):
+                # A recovered failed/ workspace can still hold the pre-swap state.
+                if phase == "JOURNALED":
+                    self.transition("RESTORING")
                 persisted = load(self.path, None)
                 if persisted != state or not self.busy:
                     raise RuntimeError("Restore requires the active checkpoint and lock")
@@ -511,7 +570,10 @@ def make_agent(env):
     cooldown = int(env.get("REWIND_COOLDOWN", "120"))
     if cooldown < 0:
         raise ValueError("Invalid cooldown")
-    return Agent(root, gateway, snapshots, cooldown)
+    runs_per_day = int(env.get("REWIND_RUNS_PER_DAY", "12"))
+    if runs_per_day < 1:
+        raise ValueError("Invalid daily run limit")
+    return Agent(root, gateway, snapshots, cooldown, runs_per_day, env.get("REWIND_PUBLIC_MODEL") == "1")
 
 
 def main():
