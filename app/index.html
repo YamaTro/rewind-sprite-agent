@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rewind · Deadline repair</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #10141e;
+  --panel: #1a202d;
+  --border: #31394b;
+  --text: #f6f7ff;
+  --muted: #adb7cc;
+  --lilac: #c4b6ff;
+  --mint: #79e7be;
+  --rose: #ff9f9b;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+* {box-sizing:border-box}
+body {margin:0; color:var(--text); background:var(--bg)}
+header, main {max-width:1120px; width:90%; margin:auto}
+header, .row, .brand, .controls, .label {display:flex; align-items:center}
+header, .row {justify-content:space-between; gap:12px}
+header {padding:24px 0; border-bottom:1px solid var(--border)}
+.brand {font-size:25px; letter-spacing:-1px; font-weight:750; gap:10px}
+.rewind {display:flex; gap:2px}
+.rewind i {width:16px; height:21px; background:var(--lilac); clip-path:polygon(0 50%,100% 0,100% 100%)}
+.label {color:var(--muted); font-size:14px; gap:9px}
+.dot {width:8px; height:8px; background:var(--mint); border-radius:50%}
+.hero {display:grid; grid-template-columns:1fr 1.1fr; gap:6%; align-items:center; padding:50px 0}
+h1,h2,h3,p {margin:0}
+h1 {font-size:clamp(36px,4.1vw,54px); line-height:1.06; letter-spacing:-.05em; font-weight:680; margin:14px 0 18px}
+h2 {font-size:22px; letter-spacing:-.6px; font-weight:630}
+h3 {font-size:17px; font-weight:600}
+p {color:var(--muted)}
+.hero p {font-size:17px; max-width:420px}
+.issue {color:var(--lilac); font-weight:570; font-size:14px}
+.controls {gap:17px; margin-top:26px; flex-wrap:wrap}
+button {display:flex; align-items:center; gap:12px; border:0; padding:15px 22px; border-radius:10px;
+  background:var(--lilac); color:#18142a; font:650 16px system-ui; cursor:pointer}
+button:hover {background:#d5caff}
+button:disabled {background:#3b4055; color:#cbd0e2; cursor:default}
+button:before {content:""; width:12px; height:14px; background:currentColor; clip-path:polygon(0 0,100% 50%,0 100%)}
+:focus-visible {outline:3px solid var(--mint); outline-offset:4px}
+#phase {font-size:14px; color:var(--muted)}
+/* The two tape reels turn as the run progresses. */
+.tape {position:relative; isolation:isolate; aspect-ratio:1.86; background:linear-gradient(145deg,#c2b7e9,#988cc3);
+  border-radius:5% / 9%; box-shadow:inset 0 2px #ece5ff,inset 0 -5px #635b89,0 12px 28px #070b1780;
+  border:1px solid #c0b6e0; overflow:hidden; container-type:inline-size}
+.tape:before {content:""; position:absolute; inset:5% 3%; border:1px solid #756a9d; border-radius:4% / 7%}
+.screw {position:absolute; width:2.4%; aspect-ratio:1; border-radius:50%; background:linear-gradient(45deg,#5e5674 44%,#211f32 45% 55%,#787293 56%); box-shadow:0 1px #dbd2ff}
+.screw:nth-child(1){left:2%;top:3%}
+.screw:nth-child(2){right:2%;top:3%}
+.screw:nth-child(3){left:2%;bottom:3%}
+.screw:nth-child(4){right:2%;bottom:3%}
+.landscape {position:absolute; inset:9% 6% 23%; border-radius:3% / 7%; overflow:hidden; background:linear-gradient(#383365,#7773b4 55%,#efbdd3); box-shadow:inset 0 2px 5px #161634}
+.landscape:before,.landscape:after {content:""; position:absolute; inset:0; background:#534c85;
+  clip-path:polygon(0 50%,12% 27%,28% 54%,39% 40%,44% 53%,54% 18%,65% 48%,72% 32%,100% 64%,100% 100%,0 100%)}
+.landscape:after {background:#d8d8ff; clip-path:polygon(45% 49%,54% 18%,65% 48%,56% 36%,54% 42%,51% 34%)}
+.snow {position:absolute; inset:0; background:radial-gradient(circle at 6% 14%,white 0 .4%,transparent .6%),
+  radial-gradient(circle at 34% 17%,white 0 .4%,transparent .6%), radial-gradient(circle at 65% 25%,white 0 .5%,transparent .7%),
+  radial-gradient(circle at 92% 29%,white 0 .4%,transparent .6%),radial-gradient(circle at 41% 58%,white 0 .4%,transparent .6%);
+  background-size:43% 62%; opacity:.85}
+.window {position:absolute; z-index:1; inset:31% 14% 40%; background:#171a2a; border-radius:12% / 45%;
+  box-shadow:0 1px 0 #aca8da,inset 0 4px 7px #0d1021; display:grid; place-items:center}
+.window:after {content:""; width:26%; height:56%; border-radius:6px; background:repeating-linear-gradient(90deg,#443e53 0 2px,#272435 2px 4px);
+  box-shadow:inset 0 0 0 3px #0d1021}
+.reel {position:absolute; width:29%; aspect-ratio:1; border-radius:50%; display:grid; place-items:center;
+  background:repeating-radial-gradient(circle,#211f30 0 2px,#312f42 3px 4px); box-shadow:0 0 0 3px #141627,0 1px 0 4px #b1a8d5}
+.reel:first-child {left:1%}
+.reel:last-child {right:1%}
+.reel:before {content:""; width:56%; aspect-ratio:1; border-radius:50%; background:radial-gradient(circle,#1c1e2d 0 48%,transparent 49%),repeating-conic-gradient(#e1dffa 0 14deg,#262538 14deg 60deg); border: .9cqw solid #e1dffa}
+.tape.active .reel:before {animation:spin 1s linear infinite}
+.tape.back .reel:before {animation-direction:reverse}
+@keyframes spin {to {transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce) {.tape.active .reel:before {animation:none}}
+.tape-base {position:absolute; inset:81% 18% 0; background:#8176aa; clip-path:polygon(7% 0,93% 0,100% 100%,0 100%); display:flex; justify-content:space-around; align-items:center}
+.tape-base i {width:6%; aspect-ratio:1; border-radius:50%; background:#29273c; box-shadow:0 1px #baa8e8}
+.tape-base i:nth-child(2),.tape-base i:nth-child(3){width:4%; border-radius:2px}
+.grid {display:grid; grid-template-columns:1.75fr 1fr; gap:24px; align-items:start; padding-bottom:48px}
+.panel {border:1px solid var(--border); border-radius:16px; background:var(--panel); padding:23px}
+aside {display:grid; gap:18px}
+aside .row {font-size:14px; padding:13px 0; border-bottom:1px solid var(--border)}
+aside .row:last-child {border:0;padding-bottom:0}
+aside h2 {font-size:19px; margin-bottom:6px}
+.tag {font-size:12px; font-weight:650; background:#34344b; color:var(--lilac); padding:4px 9px; border-radius:6px}
+.good {color:var(--mint)}
+.bad {color:var(--rose)}
+#proof {font-size:14px; margin-top:12px}
+#empty {margin:28px 0 10px; color:var(--muted); font-size:15px}
+#empty .row {justify-content:flex-start; gap:14px; margin:14px 0}
+#empty b {color:var(--lilac); font-weight:500}
+.timeline {margin-top:20px}
+.attempt {position:relative; margin-left:10px; border-left:1px solid #454c60; padding:0 0 24px 24px}
+.attempt:last-child {padding-bottom:0; border-color:transparent}
+.attempt:before {content:""; position:absolute; left:-7px; top:7px; width:13px; height:13px; background:var(--lilac); border-radius:50%}
+.attempt.failed:before {background:var(--rose)}
+.attempt.passed:before {background:var(--mint)}
+.meta {font-size:13px; color:var(--muted); margin:6px 0 12px; overflow-wrap:anywhere}
+.result {font-weight:600; font-size:14px; white-space:nowrap}
+details {margin:8px 0; background:#121722; border-radius:8px}
+summary {font-size:14px; cursor:pointer; padding:10px 13px; color:#dbe2f6}
+pre {margin:0; padding:0 13px 13px; font:13px/1.55 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere}
+.lesson {border-left:2px solid var(--lilac); padding-left:12px; font-size:14px; margin-top:14px}
+.lesson strong {color:var(--lilac); display:block; margin-bottom:4px}
+@media(max-width:800px) {
+  .hero,.grid {grid-template-columns:1fr; gap:24px}
+  .hero {padding:32px 0}
+  .tape {width:min(100%,480px); justify-self:center}
+  .panel {padding:18px}
+  header {padding:18px 0}
+  .brand {font-size:22px}
+  .label {font-size:13px}
+  .hero p {font-size:16px}
+  .attempt {padding-left:16px}
+  h3 {font-size:15px}
+  .result {font-size:13px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="rewind" aria-hidden="true"><i></i><i></i></span>Rewind</div>
+  <div class="label"><span class="dot"></span><span id="mode">Connecting…</span></div>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <div class="issue" id="issue">Deadline conversion</div>
+      <h1>Fix a deadline bug</h1>
+      <p>Watch the agent try a patch, rewind when tests fail, and use its GitHub journal to try again.</p>
+      <div class="controls">
+        <button id="run" disabled>Run the demo</button>
+        <span id="phase" role="status"></span>
+      </div>
+    </div>
+    <div class="tape" aria-hidden="true">
+      <i class="screw"></i><i class="screw"></i><i class="screw"></i><i class="screw"></i>
+      <div class="landscape"><div class="snow"></div></div>
+      <div class="window"><div class="reel"></div><div class="reel"></div></div>
+      <div class="tape-base"><i></i><i></i><i></i><i></i></div>
+    </div>
+  </section>
+  <div class="grid">
+    <section class="panel">
+      <div class="row"><h2>Run timeline</h2><span class="tag" id="count">0 / 3 attempts</span></div>
+      <div id="empty">
+        <div class="row"><b>01</b> Save a checkpoint and add nine hours.</div>
+        <div class="row"><b>02</b> Record the failed tests in the issue.</div>
+        <div class="row"><b>03</b> Restore the checkpoint and read the lesson.</div>
+        <div class="row"><b>04</b> Try an offset-aware fix and rerun the tests.</div>
+      </div>
+      <div class="timeline" id="timeline"></div>
+    </section>
+    <aside>
+      <section class="panel">
+        <h2>Connectors</h2>
+        <div class="row">GitHub journal <span class="tag" id="github"></span></div>
+        <div class="row">Strategy <span id="strategy"></span></div>
+        <div class="row">Model calls <span id="calls"></span></div>
+        <div class="row">Checkpoints <span class="tag" id="adapter"></span></div>
+      </section>
+      <section class="panel">
+        <h2>No keys in this box</h2>
+        <p id="proof"></p>
+      </section>
+    </aside>
+  </div>
+</main>
+<script>
+const byId = id => document.getElementById(id)
+const set = (id,text) => { byId(id).textContent = text }
+const run = byId("run")
+const tape = document.querySelector(".tape")
+const phases = {
+  IDLE:"Ready", PLANNED:"Planning", CHECKPOINTED:"Checkpoint saved",
+  APPLIED:"Testing patch", TESTED:"Tests finished", JOURNALED:"Journal saved",
+  RESTORING:"Rewinding", RETRY:"Reading lesson", DONE:"Complete", ERROR:"Run stopped"
+}
+let previous = ""
+function buildTimeline(attempts) {
+  const timeline = byId("timeline")
+  const open = new Set(Array.from(timeline.querySelectorAll("details[open]"), item => item.id))
+  timeline.replaceChildren()
+  byId("empty").hidden = attempts.length > 0
+  set("count", attempts.length + " / 3 attempts")
+  for (const item of attempts) {
+    const node = document.createElement("article")
+    node.className = "attempt " + (item.passed === null ? "" : item.passed ? "passed" : "failed")
+    node.innerHTML = '<div class="row"><h3></h3><span class="result"></span></div><p class="meta"></p>'
+    node.querySelector("h3").textContent = item.attempt + ". " + item.title
+    const outcome = node.querySelector(".result")
+    outcome.classList.add(item.passed ? "good" : "bad")
+    outcome.textContent = item.passed === null ? "" : item.passed ? "Passed" : "Failed"
+    node.querySelector(".meta").textContent = item.source + (item.checkpoint ? " · Checkpoint " + item.checkpoint : "")
+    for (const [title, body] of [["Patch",item.diff],["Test results",item.output]]) {
+      if (!body) continue
+      const details = document.createElement("details")
+      details.id = title.split(" ")[0] + item.attempt
+      details.open = open.has(details.id)
+      const summary = document.createElement("summary")
+      summary.textContent = title
+      const pre = document.createElement("pre")
+      pre.textContent = body
+      details.append(summary, pre)
+      node.append(details)
+    }
+    if (item.lesson) {
+      const note = document.createElement("div")
+      note.className = "lesson"
+      const title = document.createElement("strong")
+      title.textContent = item.restored ? "Restored · Lesson read from issue" : "Failure journal"
+      note.append(title, document.createTextNode(item.lesson))
+      node.append(note)
+    }
+    timeline.append(node)
+  }
+}
+function render(data) {
+  set("mode", data.gateway + " · " + data.checkpoints)
+  set("issue", "GitHub issue #" + data.issue + " · Deadline conversion")
+  set("github", data.gateway)
+  set("strategy", data.model)
+  set("calls", data.calls + " / 3")
+  set("adapter", data.checkpoints)
+  set("proof", "Environment scan found " + data.key_matches + " key-like variable names. " +
+    (data.gateway === "MOCK" ? "The mock gateway runs locally." : "The gateway supplies credentials."))
+  const active = data.busy || !["IDLE","DONE","ERROR"].includes(data.phase)
+  run.disabled = active || data.cooldown > 0
+  const message = data.phase === "DONE" ? (data.attempts.at(-1)?.passed ? "Tests passed" : "Attempt limit reached") : phases[data.phase]
+  set("phase", message + (!active && data.cooldown ? " · Retry in " + data.cooldown + "s" : ""))
+  tape.classList.toggle("active", active)
+  tape.classList.toggle("back", data.phase === "RESTORING")
+  const next = JSON.stringify(data.attempts)
+  if (next !== previous) {
+    buildTimeline(data.attempts)
+    previous = next
+  }
+}
+let pending = false
+async function refresh(start = false) {
+  if (pending && !start) return
+  if (start) {
+    while (pending) await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  pending = true
+  try {
+    const response = await fetch(start ? "/run" : "/status", {
+      method:start ? "POST" : "GET", signal:AbortSignal.timeout(10000)
+    })
+    render(await response.json())
+  } catch {
+    run.disabled = true
+    set("phase","Reconnecting…")
+  } finally {
+    pending = false
+  }
+}
+run.addEventListener("click", () => {
+  run.disabled = true
+  refresh(true)
+})
+refresh()
+setInterval(() => refresh(), 1000)
+</script>
+</body>
+</html>
